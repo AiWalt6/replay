@@ -1,0 +1,62 @@
+import {build} from 'esbuild';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
+import {createFixtureServer} from '../scripts/local/fixtures.mjs';
+
+await build({entryPoints:['scripts/local/control-plane.ts','lib/show-contract.ts','lib/production.ts','services/replay-agent/src/audit.ts'],
+ bundle:true,platform:'node',format:'esm',outdir:'.qa/local-tests',outbase:'.'});
+const {localControlPlane}=await import('../.qa/local-tests/scripts/local/control-plane.js');
+const {fixtureShowContract,compileShowContract,showContractSchema}=await import('../.qa/local-tests/lib/show-contract.js');
+const {newProduction,newScene}=await import('../.qa/local-tests/lib/production.js');
+const {verifyChain}=await import('../.qa/local-tests/services/replay-agent/src/audit.js');
+const directory=await mkdtemp('.qa/rehearsal-test-');
+const token='local-fixture-test-token-abcdefghijklmnopqrstuvwxyz';
+const server=createFixtureServer(token);
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+try{
+ const auditPath=directory+'/audit.jsonl',calls=[];
+ const plane=localControlPlane(auditPath,async(...args)=>{calls.push(args);return {id:'private-job'}});
+ const production={...newProduction(),brand:{name:'Existing brand'},notes:'Keep my notes',dual:false};
+ const contract=fixtureShowContract(production.id,'Private podcast');
+ const before=structuredClone(production),compiled=compileShowContract(contract,production);
+ assert.deepEqual(production,before,'compilation must not mutate existing production');
+ assert.equal(compiled.active,production.active,'never take a scene');
+ assert.equal(compiled.scenes[0],production.scenes[0],'preserve original scene');
+ assert.equal(compiled.scenes.length,4);assert.equal(compiled.dual,true);
+ assert.equal(compiled.brand,production.brand);assert.equal(compiled.notes,production.notes);
+ assert.equal(compiled.rundown.reduce((sum,row)=>sum+row.seconds,0),45*60);
+ assert.throws(()=>compileShowContract({...contract,productionId:crypto.randomUUID()},production),/another production/);
+ assert.throws(()=>compileShowContract(contract,{...production,scenes:Array.from({length:28},()=>newScene())}),/three free/);
+ assert.equal(showContractSchema.safeParse({...contract,publishing:true}).success,false);
+ assert.equal(showContractSchema.safeParse({...contract,command:'arbitrary shell'}).success,false);
+ const turn=await plane.runtime.runTurn({principal:plane.principal,text:JSON.stringify({action:'plan',productionId:production.id,name:'Private podcast'})},AbortSignal.timeout(5000));
+ assert.equal(turn.pendingApprovals.length,1);assert.equal(calls.length,0);
+ const id=turn.pendingApprovals[0];
+ await assert.rejects(plane.runtime.executeApproved(id,plane.principal,AbortSignal.timeout(5000)),/approved/);
+ await assert.rejects(plane.approvals.decide(id,{...plane.principal,tenantId:'other'},true),/not found/);
+ await plane.approvals.decide(id,plane.principal,true);
+ const approved=await plane.runtime.executeApproved(id,plane.principal,AbortSignal.timeout(5000));
+ assert.equal(approved.result.ok,true);assert.equal(approved.result.data.contract.publishing,false);
+ await assert.rejects(plane.runtime.executeApproved(id,plane.principal,AbortSignal.timeout(5000)),/executed/);
+ const analysis=await plane.runtime.runTurn({principal:plane.principal,text:JSON.stringify({action:'analyze',mediaId:'authorized-recording'})},AbortSignal.timeout(5000));
+ assert.equal(calls.length,0);
+ await plane.approvals.decide(analysis.pendingApprovals[0],plane.principal,true);
+ await plane.runtime.executeApproved(analysis.pendingApprovals[0],plane.principal,AbortSignal.timeout(5000));
+ assert.equal(calls.length,1);assert.equal(calls[0][0],'authorized-recording');assert.match(calls[0][1],/^[0-9a-f]{64}$/);
+ const entries=(await readFile(auditPath,'utf8')).trim().split('\n').map(JSON.parse);
+ assert.equal(verifyChain(entries),null);entries[0].detail={tampered:true};assert.notEqual(verifyChain(entries),null);
+ const base='http://127.0.0.1:'+server.address().port;
+ assert.equal((await fetch(base+'/model',{method:'POST',body:'{}'})).status,401);
+ const audio=execFileSync('ffmpeg',['-loglevel','error','-f','lavfi','-i','sine=frequency=440:duration=12','-ar','16000','-ac','1','-f','wav','pipe:1']);
+ const speech=await fetch(base+'/speech',{method:'POST',headers:{Authorization:'Bearer '+token},body:audio});
+ assert.equal(speech.status,200);const {cues}=await speech.json();assert.equal(cues.length,5);
+ assert.ok(cues.every(c=>c.text.includes('SYNTHETIC TRANSCRIPT')&&c.start>=0&&c.end<=12));
+ const response=await fetch(base+'/model',{method:'POST',headers:{Authorization:'Bearer '+token},body:JSON.stringify({action:'highlights',cues})});
+ const {highlights}=await response.json();assert.equal(highlights.length,5);
+ assert.ok(highlights.every(h=>h.title.includes('FIXTURE')&&h.end<=12&&h.end>h.start));
+ console.log('PASS local Q approvals, tenant denial, exactly-once execution, inert contract compilation, preservation, bounded fixture timecodes and audit integrity. No real inference.');
+}finally{
+ await new Promise(resolve=>server.close(resolve));
+ await rm(directory,{recursive:true});
+}

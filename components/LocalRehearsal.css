@@ -1,0 +1,9 @@
+.local-rehearsal{margin:12px 0;padding:12px;border:1px solid #665529;border-radius:8px;background:#1a1811;font-size:12px;overflow-wrap:anywhere}
+.local-rehearsal summary{cursor:pointer;color:#f5d783}
+.local-rehearsal p{margin:12px 0;color:#d0ccbf}
+.local-rehearsal label{display:block;margin:10px 0}
+.local-rehearsal select{max-width:100%;margin-left:8px}
+.local-rehearsal button{margin:4px 8px 4px 0}
+.local-rehearsal a{color:#f5d783;text-decoration:underline}
+.local-rehearsal hr{border:0;border-top:1px solid #665529;margin:16px 0}
+.studio-workspace .local-rehearsal + .recovery-banner{position:static}

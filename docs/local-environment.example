@@ -1,0 +1,19 @@
+# Reference ONLY. The fixture launcher refuses .env/.dev.vars files.
+# Do not paste production secrets here or commit filled-in copies.
+# Local launcher generates REPLAY_JOB_TOKEN and injects it server-side.
+
+# Existing website / media worker bindings for a separate real development setup:
+REPLAY_JOB_TOKEN=<random-development-only-secret-at-least-32-characters>
+REPLAY_SITE_URL=<development-site-url>
+REPLAY_MODEL_URL=<https-model-endpoint>
+REPLAY_MODEL_TOKEN=<development-model-credential>
+REPLAY_TRANSCRIBE_URL=<https-speech-endpoint>
+REPLAY_TRANSCRIBE_TOKEN=<development-speech-credential>
+
+# Existing production Q service configuration (not needed by local fixtures):
+AGENT_MODEL_PROVIDER=<approved-existing-provider-adapter>
+AGENT_MODEL_NAME=<evaluated-deployment-name>
+AGENT_MODEL_BASE_URL=<https-openai-compatible-endpoint-if-applicable>
+REPLAY_AGENT_MODEL_TOKEN=<development-model-credential-if-applicable>
+AGENT_API_GRANTS=<scoped-development-grants-json>
+AGENT_OPERATOR_EMAILS=<development-operator-allowlist>
